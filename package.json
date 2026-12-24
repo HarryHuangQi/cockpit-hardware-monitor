@@ -1,0 +1,16 @@
+{
+  "name": "cockpit-hardware-monitor",
+  "author": "HarryHuangQi",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "python -B tools/demo.py && python -B tests/test_local.py && node tests/model.mjs",
+    "test:browser": "node tests/cockpit.cjs && node tests/browser.cjs",
+    "preview": "python -B tools/preview.py --offline",
+    "build": "python -B tools/release.py build"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

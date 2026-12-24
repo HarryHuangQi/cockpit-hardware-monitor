@@ -1,0 +1,23 @@
+# Machine-specific data and generated files
+/local/
+/dist/
+/node_modules/
+/.npm/
+/.venv/
+__pycache__/
+*.py[cod]
+*.log
+*.jsonl
+*.zip
+*.zip.sha256
+.env*
+*.pem
+*.key
+*.pfx
+*.ppk
+config.json
+verified-sat.json
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
