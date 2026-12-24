@@ -115,10 +115,11 @@ class Handler(BaseHTTPRequestHandler):
         kind = 'application/json'
         if name == 'favicon.ico':
             return self.send_error(204)
-        if name in ('app.js', 'model.js', 'styles.css', 'index.html', 'icons.js'):
+        if name in ('app.js', 'i18n.js', 'model.js', 'styles.css', 'index.html', 'icons.js'):
             content = (SRC/name).read_bytes()
             if name == 'index.html':
                 content = content.replace(b'../base1/cockpit.js', b'preview.js')
+                content = content.replace(b'<script src="po.js"></script>', b'')
             kind = 'text/javascript' if name.endswith('.js') else mimetypes.guess_type(name)[0]
         elif name == 'preview.js':
             content = (ROOT/'tools/preview.js').read_bytes()

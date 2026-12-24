@@ -32,7 +32,7 @@ python -B tools/release.py install
 
 Windows 也可在同一终端运行 `./Preflight.cmd`、`./Deploy.cmd`。核对显示的用户、主机和端口，确认后输入 `YES`。安装脚本将文件上传至同级暂存目录，检查清单与 SHA-256，备份旧版之后再替换。遇到未知文件、软链接或校验不符时会停止。
 
-登录或刷新 Cockpit，进入「硬件监控」。若菜单尚未出现，重新登录，检查 `cockpit-bridge --packages` 的输出。相同 Linux 账号的其他登录会话也能看到插件。
+登录或刷新 Cockpit，进入「硬件监控」或 **Hardware Monitor**。默认跟随 Cockpit，中文环境显示简体中文，其余语言显示英文。面板顶栏可单独切换语言。浏览器只保存手动选择，选择「跟随 Cockpit」可清除偏好。若菜单尚未出现，重新登录，检查 `cockpit-bridge --packages` 的输出。相同 Linux 账号的其他登录会话也能看到插件。
 
 | 操作 | 命令 | Windows |
 | --- | --- | --- |

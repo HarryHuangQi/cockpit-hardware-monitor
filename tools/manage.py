@@ -10,7 +10,8 @@ import sys
 import time
 
 NAME = 'hardware-monitor'
-FILES = {'app.js','model.js','icons.js','index.html','manifest.json','styles.css','collector.py','journal.py','LICENSE'}
+LEGACY = {'app.js','model.js','icons.js','index.html','manifest.json','styles.css','collector.py','journal.py','LICENSE'}
+FILES = LEGACY | {'i18n.js','po.zh.js','po.manifest.zh.js'}
 SUMS = 'SHA256SUMS'
 
 
@@ -31,15 +32,18 @@ def verify(path, expected=None):
     require(not path.is_symlink() and path.is_dir(),'Unsafe package folder')
     items = list(path.iterdir())
     names = {p.name for p in items}
-    # Previously installed packages may predate the bundled license.
-    files = FILES if expected or 'LICENSE' in names else FILES - {'LICENSE'}
+    # Only accept exact pre-localization file sets during upgrade or rollback.
+    files = FILES
+    if not expected and 'i18n.js' not in names:
+        files = LEGACY if 'LICENSE' in names else LEGACY - {'LICENSE'}
     require(names == files | {SUMS},'Unknown or missing files, refusing to replace')
     require(all(not p.is_symlink() and p.is_file() and p.stat().st_nlink==1 for p in items),'Unsafe entry')
     require((path/SUMS).read_bytes() == manifest(path,files).encode(),'Checksum failure')
     if expected:
         require(digest(path/SUMS)==expected,'Unexpected release')
     data = json.loads((path/'manifest.json').read_bytes())
-    require(data['menu']['index']['label']=='硬件监控','Unknown package')
+    label = 'Hardware Monitor' if files == FILES else '硬件监控'
+    require(data['menu']['index']['label']==label,'Unknown package')
     compile((path/'collector.py').read_bytes(),'collector.py','exec')
     compile((path/'journal.py').read_bytes(),'journal.py','exec')
 

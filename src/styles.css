@@ -109,7 +109,7 @@ form{text-align:right;margin-top:18px}
 button,select{min-height:40px}.navlist{gap:12px}.slots{gap:8px}.slot{padding:10px}
 }
 @media(max-width:610px){
-.mast,.navlist,main{width:93%}.mast .actions>.note{display:none}
+.mast,.navlist,main{width:93%}.mast .sampling>.note{display:none}
 .cards{grid-template-columns:repeat(2,minmax(0,1fr))}.card,.cards .card:nth-child(n+4){grid-column:span 1}.cards .card:last-child{grid-column:span 2}
 .actions button,.actions select{padding:6px 9px}
 .card{padding:13px}.legend{gap:10px}.plot{height:148px;font-size:19px}.value{font-size:27px}
@@ -216,3 +216,13 @@ details[open] summary{margin-bottom:12px}
 .warnText{color:var(--bad)}
 .warnText:empty{display:none}
 @media(max-width:700px){.slots{grid-template-columns:repeat(auto-fit,minmax(76px,1fr))}}
+
+.sampling{display:contents}
+.mast .language{font-size:13px}
+:lang(en) .bayTitle strong{white-space:normal;overflow-wrap:anywhere}
+:lang(en) .panel>.row{flex-wrap:wrap}
+@media(max-width:790px){
+  .mast .sampling>.note{display:none}
+  .mast .sampling>.row{order:1;width:100%;justify-content:space-between;flex-wrap:wrap}
+  .mast .language{font-size:12px}
+}

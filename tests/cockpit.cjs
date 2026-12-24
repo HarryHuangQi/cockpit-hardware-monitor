@@ -20,6 +20,8 @@ async function run(){
   data.state.processes.push({uuid:'second',pid:42,name:'other-gpu-process',used:100})
   const api=`const api=window.cockpit=new EventTarget()
     const data=${JSON.stringify(data)}
+    api.language='en'
+    api.locale=po=>{api.language=po[''].language}
     api.file=()=>({read:async()=>location.search?null:JSON.stringify({columns:3,logging:{mount:'/mnt/demo'}}),close:()=>{}})
     api.user=async()=>({home:'/home/test'})
     api.auth=new EventTarget()
@@ -47,11 +49,13 @@ async function run(){
       p.close=()=>{api.closed++;fail(Error('cancelled'))}
       return p
     }`
+  let chinese=true
   await page.route('**/*',route=>{
    const path=new URL(route.request().url()).pathname
    if(path==='/base1/cockpit.js')return route.fulfill({contentType:'text/javascript',body:api})
    const name=path.split('/').at(-1)
-   if(!['index.html','styles.css','app.js','icons.js','model.js'].includes(name))return route.abort()
+   if(path.endsWith('/po.js'))return route.fulfill({contentType:'text/javascript',body:chinese?read('dist/hardware-monitor/po.zh.js'):''})
+   if(!['i18n.js','index.html','styles.css','app.js','icons.js','model.js'].includes(name))return route.abort()
    return route.fulfill({body:read('dist/hardware-monitor/'+name),contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html'})
   })
   await page.goto('http://localhost/hardware-monitor/index.html')
@@ -121,6 +125,28 @@ async function run(){
   await page.getByText('应用',{exact:true}).click()
   await page.waitForFunction(()=>cockpit.calls.length>=3)
   assert.deepEqual(await page.evaluate(()=>cockpit.calls.map(c=>c.argv.slice(4).join(' ')).sort()),['fast --native','inventory','state --native'])
+  const picker=page.locator('#language')
+  assert.equal(await page.title(),'硬件监控')
+  assert.equal(await picker.inputValue(),'auto')
+  await picker.selectOption('en')
+  assert.equal(await page.title(),'Hardware Monitor')
+  await page.reload()
+  await page.getByText('Drive bays',{exact:true}).waitFor()
+  assert.equal(await picker.inputValue(),'en')
+  await page.getByText(/IPMI unavailable/).first().waitFor()
+  assert.match(await page.locator('main').innerText(),/Timeout/)
+  await picker.selectOption('auto')
+  assert.equal(await page.title(),'硬件监控')
+  chinese=false
+  await page.reload()
+  await page.getByText('Drive bays',{exact:true}).waitFor()
+  assert.equal(await picker.inputValue(),'auto')
+  await picker.selectOption('zh')
+  await page.reload()
+  await page.getByText('硬盘位置',{exact:true}).waitFor()
+  assert.equal(await picker.inputValue(),'zh')
+  await picker.selectOption('auto')
+  assert.equal(await page.title(),'Hardware Monitor')
   assert.deepEqual(errors,[])
   console.log('Cockpit mock: package paths, unprivileged spawn, 2 GPUs, escaping, stale data, visibility + cancel PASS')
  }finally{await browser.close()}

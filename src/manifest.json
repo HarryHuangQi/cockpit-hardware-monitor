@@ -1,6 +1,6 @@
 {
   "version": 1,
   "menu": {
-    "index": {"label": "硬件监控", "order": 85}
+    "index": {"label": "Hardware Monitor", "order": 85}
   }
 }

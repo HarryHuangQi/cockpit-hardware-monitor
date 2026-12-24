@@ -157,6 +157,21 @@ class TestCollector(unittest.TestCase):
             self.assertEqual(mounts[0]['free'],31)
             self.assertNotIn('/data',str(mounts))
 
+    def test_upgrade_from_single_language(self):
+        with tempfile.TemporaryDirectory(dir=root/'local') as tmp:
+            folder=Path(tmp)
+            for name in m.LEGACY:
+                shutil.copyfile(root/name if name=='LICENSE' else root/'src'/name,folder/name)
+            path=folder/'manifest.json'
+            path.write_bytes(path.read_bytes().replace(b'Hardware Monitor','硬件监控'.encode()))
+            (folder/m.SUMS).write_bytes(m.manifest(folder,m.LEGACY).encode())
+            m.verify(folder)
+            with self.assertRaises(ValueError):
+                m.verify(folder,m.digest(folder/m.SUMS))
+            (folder/'po.zh.js').write_bytes(b'')
+            with self.assertRaises(ValueError):
+                m.verify(folder)
+
     def test_lifecycle(self):
         with tempfile.TemporaryDirectory(dir=root/'local') as tmp:
             home=Path(tmp)

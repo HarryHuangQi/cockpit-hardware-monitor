@@ -25,7 +25,9 @@ mkdir -m 700 "$HOME/.local/share/cockpit/hardware-monitor" &&
 cp dist/hardware-monitor/* "$HOME/.local/share/cockpit/hardware-monitor/"
 ```
 
-重新登录 Cockpit，点击侧栏的「硬件监控」。已有安装目录时，上面的命令会停止。升级、回滚、Windows 远程安装和权限设置见 [安装与维护](INSTALL.md)。
+重新登录 Cockpit，点击侧栏的「硬件监控」或 **Hardware Monitor**。已有安装目录时，上面的命令会停止。升级、回滚、Windows 远程安装和权限设置见 [安装与维护](INSTALL.md)。
+
+面板默认跟随 Cockpit 的语言。中文环境显示简体中文，其他语言环境显示英文。用顶栏的语言菜单随时切换，选择「跟随 Cockpit」可恢复自动模式。浏览器会记住手动选择，侧栏语言仍由 Cockpit 控制。
 
 ### 能看到什么
 
@@ -61,9 +63,11 @@ The host needs Linux, Cockpit 360 or later, Python 3.10 or later and `lsblk`.
 
 1. Download `cockpit-hardware-monitor-install.zip` and its `.sha256` file from [Releases](https://github.com/HarryHuangQi/cockpit-hardware-monitor/releases/latest).
 2. On the server, sign in as the regular user who runs Cockpit. For a first install, run the [shell commands above](#install-commands) in the download directory. They verify both checksums and stop if the plugin directory already exists.
-3. Sign back in to Cockpit and select **硬件监控** in the sidebar. The interface is in Chinese.
+3. Sign back in to Cockpit and select **Hardware Monitor** in the sidebar.
 
 For upgrades over SSH, set `MONITOR_SSH` to a non-root OpenSSH host alias. From the extracted installer directory, run `python -B tools/release.py preflight`, then `python -B tools/release.py install`. Check the target before confirming. Use `rollback` to restore the latest backup or `uninstall` to remove the user package. [Detailed instructions in Chinese](INSTALL.md) cover optional permissions and logging.
+
+The panel follows Cockpit by default. Chinese locales use Simplified Chinese. Other locales use English. Pick **English** or **中文** in the toolbar to override the language in this browser. Select **Follow Cockpit** to clear the override. The sidebar always uses Cockpit’s language.
 
 ### What the panel shows
 
@@ -76,18 +80,18 @@ For upgrades over SSH, set `MONITOR_SSH` to a non-root OpenSSH host alias. From 
 
 ### Match the layout to your chassis
 
-The panel groups bays by enclosure, sorts them by slot number and adjusts the column count to fit the window. Open **设置** (Settings) and select **按检测结果填入** to load the detected enclosures. Reorder the slot numbers in each panel and set its column count. On hosts without SES, use a serial number or WWN to place a drive. Unmatched drives stay visible.
+The panel groups bays by enclosure, sorts them by slot number and adjusts the column count to fit the window. Open **Settings** and select **Use detected layout** to load the detected enclosures. Reorder the slot numbers in each panel and set its column count. On hosts without SES, use a serial number or WWN to place a drive. Unmatched drives stay visible.
 
-You can also filter network interfaces, map temperature and power sensors, and set polling intervals in seconds. **应用** (Apply) lasts until reload. To keep your settings, use **导出配置** (Export), save the file as `~/.config/hardware-monitor/config.json` on the host and reload. Keep any existing `logging` section when merging the [example settings](examples/config.example.json). Exported files can contain drive identifiers. Keep them private.
+You can also filter network interfaces, map temperature and power sensors, and set polling intervals in seconds. **Apply** lasts until reload. To keep your settings, use **Export settings**, save the file as `~/.config/hardware-monitor/config.json` on the host and reload. Keep any existing `logging` section when merging the [example settings](examples/config.example.json). Exported files can contain drive identifiers. Keep them private.
 
 ### Data sources
 
-- Enable **仅系统接口** (`nativeOnly`) to use `/proc`, sysfs and `lsblk` for Linux MD, SES, hwmon and available SATA and PCIe link rates. This skips IPMI, SMART and vendor tools.
+- Enable **Native sources only** (`nativeOnly`) to use `/proc`, sysfs and `lsblk` for Linux MD, SES, hwmon and available SATA and PCIe link rates. This skips IPMI, SMART and vendor tools.
 - On compatible MegaRAID and PERC cards, the optional helper reads virtual drives, physical disks and disk groups through an existing StorCLI or PERC CLI installation. Hot spares are listed separately. The panel leaves membership unknown if the controller does not report it.
 
 The plugin reads hardware data through the existing Cockpit session. It opens no additional ports and runs no background service. IPMI, SMART and HBA temperature readings may require the optional privileged helper. Logging is off by default. When enabled, the plugin writes to the configured filesystem and keeps up to ten files of 500 MB each, including the active file. Automatic sampling pauses when the page is hidden.
 
-[Desktop](docs/dashboard.png) · [Tablet in dark mode](docs/tablet-dark.png) · [Mobile](docs/mobile.png) · All screenshots use simulated data.
+[Desktop](docs/dashboard-en.png) · [Tablet in dark mode](docs/tablet-dark-en.png) · [Mobile](docs/mobile-en.png) · All screenshots use simulated data.
 
 ## 构建与测试 / Build and test
 
