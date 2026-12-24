@@ -1,5 +1,48 @@
 {
-  "layout": "12+2",
-  "rearSerial": "DEMO-01",
-  "internalSerial": "DEMO-05"
+  "columns": 0,
+  "panels": [
+    {
+      "name": "Shelf A",
+      "box": "ENC-01",
+      "columns": 3,
+      "slots": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        0
+      ]
+    },
+    {
+      "name": "Boot",
+      "columns": 2,
+      "slots": [
+        {
+          "serial": "DEMO-01"
+        },
+        {
+          "wwn": "EXAMPLE-WWN"
+        }
+      ]
+    }
+  ],
+  "nativeOnly": false,
+  "interfaces": [
+    "eth0"
+  ],
+  "disabled": [],
+  "sensors": {
+    "Inlet_Temp": "Inlet Temp",
+    "Outlet_Temp": "Exhaust Temp",
+    "Total_Power": "System Power"
+  },
+  "intervals": {
+    "fast": 2,
+    "state": 8,
+    "inventory": 120,
+    "ipmi": 45,
+    "smart": 300,
+    "hba": 60
+  }
 }

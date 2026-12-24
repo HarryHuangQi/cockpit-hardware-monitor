@@ -61,3 +61,26 @@ data.smart.health.sdd.serial='replacement'
 base.update(data.smart,inventory)
 assert.equal(base.smart.sdd['199'],undefined)
 console.log('Model: synthetic data, rates, hotplug, reboot, degraded RAID, SMART, PHY, IPMI PASS')
+
+import {validateProfile,bayLayout,controllerSlots,sensorReading} from '../src/model.js'
+const shelves=[{box:'A',element:'Bay-1',id:1,disk:'sda'},{box:'B',element:'Bay-1',id:1,disk:'sdb'}]
+const drives=[{name:'sda',serial:'AA'},{name:'sdb',serial:'BB'},{name:'nvme0n1',wwn:'CC'}]
+const layout=bayLayout(shelves,drives,validateProfile({panels:[{name:'Shelf',columns:2,box:'B',slots:[1,null,{wwn:'CC'}]}]}))
+assert.deepEqual(layout.panels[0].items.map(x=>x.disk),['sdb',undefined,'nvme0n1'])
+assert.equal(layout.panels[1].items[0].disk,'sda')
+assert.equal(layout.extras.length,0)
+const ambiguous=bayLayout(shelves,drives,validateProfile({panels:[{name:'Shelf',slots:[1]}]}))
+assert.ok(ambiguous.panels[0].items[0].unknown)
+assert.equal(ambiguous.panels.length,3)
+assert.throws(()=>validateProfile({panels:[{name:'Shelf',slots:[1,1]}]}))
+assert.throws(()=>validateProfile({intervals:{smart:1}}))
+const card={disks:[{enclosure:'32',slot:1,id:0,group:0}]}
+const hwslots=controllerSlots({'0000:05:00.0':card,'0000:07:00.0':card})
+assert.equal(bayLayout(hwslots,[],validateProfile({})).panels.length,2)
+const cfg=validateProfile({sensors:{Inlet_Temp:'Board'}})
+const hw=[{chip:'chip',name:'Board',unit:'°C',value:22}]
+const sensors=[{name:'Board',unit:'degrees C',value:30}]
+assert.equal(sensorReading('Inlet_Temp',cfg,hw,sensors).value,22)
+assert.equal(sensorReading('Inlet_Temp',cfg,[],sensors).value,30)
+assert.deepEqual(sensorReading('Inlet_Temp',cfg,[...hw,...hw]),{})
+console.log('Multiple enclosures, RAID, manual layouts and sensors PASS')

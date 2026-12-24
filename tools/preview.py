@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / 'src'
 ADDRESS = ('127.0.0.1', 8787)
 URL = 'http://%s:%d' % ADDRESS
-locks = {key: threading.Lock() for key in ('fast', 'state', 'inventory', 'smart', 'ipmi')}
+locks = {key: threading.Lock() for key in ('fast', 'state', 'inventory', 'smart', 'ipmi', 'fast-native', 'state-native')}
 write_lock = threading.Lock()
 pending = {}
 seq = itertools.count()
@@ -167,4 +167,3 @@ if __name__ == '__main__':
         if proc:
             proc.stdin.close()
         server.server_close()
-

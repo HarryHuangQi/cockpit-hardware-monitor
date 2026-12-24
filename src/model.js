@@ -133,3 +133,92 @@ export class Baseline {
     return false
   }
 }
+
+export const periods={fast:2,state:8,inventory:120,ipmi:45,smart:300,hba:60}
+export const minimum={fast:1,state:3,inventory:30,ipmi:30,smart:60,hba:30}
+export function validateProfile(raw){
+  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)
+  const text=x=>typeof x==='string'&&x.trim().length>0&&x.length<=160
+  const check=(ok,key)=>{if(!ok)throw Error('请检查 '+key)}
+  const integer=(x,min,max)=>Number.isInteger(x)&&x>=min&&x<=max
+  check(obj(raw),'JSON')
+  const {columns=0,panels=[],intervals={},disabled=[],sensors={},interfaces=[],nativeOnly=false}=raw
+  check(integer(columns,0,32),'columns (0–32)')
+  check(typeof nativeOnly==='boolean','nativeOnly')
+  check(Array.isArray(disabled)&&disabled.every(x=>['smart','hba','ipmi'].includes(x)),'disabled')
+  check(Array.isArray(interfaces)&&interfaces.every(text),'interfaces')
+  check(obj(sensors)&&Object.values(sensors).every(text),'sensors')
+  check(obj(intervals),'intervals')
+  for(const [key,value] of Object.entries(intervals))
+    check(Object.hasOwn(minimum,key)&&integer(value,minimum[key],3600),'intervals.'+key)
+  check(Array.isArray(panels)&&panels.length<=64,'panels')
+  const assigned=new Set()
+  for(const [i,p] of panels.entries()){
+    const key='panels['+i+']'
+    check(obj(p)&&text(p.name)&&integer(p.columns??columns,0,32)&&(!('box' in p)||text(p.box)),key)
+    check(Array.isArray(p.slots)&&p.slots.length>0&&p.slots.length<=512,key+'.slots')
+    for(const item of p.slots){
+      if(item===null)continue
+      const byId=integer(item,0,65535)
+      check(byId||obj(item)&&['serial','wwn'].filter(k=>text(item[k])).length===1,key+'.slots')
+      const id=byId?JSON.stringify([p.box||'',item]):JSON.stringify(item.serial?['serial',item.serial]:['wwn',item.wwn])
+      check(!assigned.has(id),key+' 重复位置')
+      assigned.add(id)
+    }
+  }
+  return {...raw,panels,columns,intervals:{...periods,...intervals},sensors,interfaces,disabled,nativeOnly}
+}
+
+export function controllerSlots(controllers={}){
+  return Object.entries(controllers).flatMap(([pci,c])=>c.disks.filter(d=>d.slot!=null).map((d,i)=>({
+    box:'RAID '+pci+' / '+d.enclosure,id:d.slot,element:'PD '+(d.id??i),
+    disk:'PD '+(d.id??'?'),status:d.state,physical:d,controller:pci
+  })))
+}
+export function bayLayout(slots,drives,profile){
+  const used=new Set(), panels=[], placements=new Map()
+  const boxes=[...new Set(slots.map(s=>s.box))].sort()
+  const unique=xs=>xs.length===1?xs[0]:null
+  const place=(s,name)=>{
+    if(!s||used.has(slotKey(s)))return null
+    used.add(slotKey(s))
+    if(s.disk&&!s.physical)placements.set(s.disk,name+' · '+s.id)
+    return s
+  }
+  for(const panel of profile.panels){
+    const box=panel.box??(boxes.length===1?boxes[0]:null)
+    const items=panel.slots.map((item,i)=>{
+      let slot
+      if(Number.isInteger(item)){
+        slot=unique(slots.filter(s=>s.box===box&&s.id===item))
+      }else if(item){
+        const d=unique(drives.filter(x=>item.serial?item.serial===x.serial:item.wwn===x.wwn))
+        if(d){
+          const found=slots.filter(s=>!s.physical&&s.disk===d.name)
+          slot=found.length?unique(found):{box:'manual',element:d.name,disk:d.name,id:i+1,status:'configured',manual:true}
+        }
+      }
+      return place(slot,panel.name)||{box:box||panel.name,id:Number.isInteger(item)?item:i+1,unknown:true}
+    })
+    panels.push({name:panel.name,columns:panel.columns??profile.columns,items})
+  }
+  for(const box of boxes){
+    const items=slots.filter(s=>s.box===box&&!used.has(slotKey(s))).sort((a,b)=>a.id-b.id)
+    if(!items.length)continue
+    const name=(items[0].physical?'':'SES ')+box
+    for(const s of items)place(s,name)
+    panels.push({name,columns:profile.columns,items})
+  }
+  return {panels,placements,extras:drives.filter(d=>!placements.has(d.name))}
+}
+
+export function sensorReading(key,profile,hw=[],ipmi=[]){
+  const param=profile.sensors[key]||key
+  const power=key==='Total_Power'
+  const match=hw.filter(h=>h.unit===(power?'W':'°C')&&finite(h.value)&&
+    (param===h.chip+'/'+h.name||param===h.pci+'/'+h.chip+'/'+h.name||param===h.name||
+     (power&&!profile.sensors[key]&&h.chip==='power_meter')))
+  if(match.length===1)return {value:match[0].value,source:match[0].chip+' · '+match[0].name}
+  const rows=ipmi.filter(s=>s.name===param&&finite(s.value)&&s.unit===(power?'Watts':'degrees C'))
+  return rows.length===1?{value:rows[0].value,source:'IPMI · '+param}:{}
+}

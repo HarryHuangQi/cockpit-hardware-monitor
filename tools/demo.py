@@ -29,7 +29,7 @@ inventory = dict(host='atlas-01', maker='Example Systems', model='Rack Server', 
 bays = {0:'sdb',5:'sdc',6:'sdd'}
 slots = [dict(box='ENC-01',id=i,element=f'Bay {i:02d}',disk=bays.get(i),
               path=f'/example/port{i}/disk' if i in bays else None,
-              status='occupied' if i in bays else 'not installed') for i in range(16)]
+              status='occupied' if i in bays else 'not installed') for i in range(8)]
 phys = [dict(name=f'phy-{i}',id=i,rate='6.0 Gb/s',links=[f'/example/port{i}'],counts=[0,0,0,0])
         for i in bays]
 array = dict(name='md0',level='raid1',metadata='1.2',state='clean',ro=False,flags='[UU]',degraded=0,
@@ -62,7 +62,7 @@ def counters(k):
 fast=dict(**counters(2),previous=counters(1),gpu=[card],history=history,load=[3.1,3.2,3.4],
           mem=dict(MemTotal=128*2**20,MemAvailable=round(51.2*2**20),Cached=4*2**20))
 groups=dict(fast=fast,inventory=inventory,state=state,ipmi=dict(sensors=sensors),
-            smart=dict(health=health),hba=dict(temperatures={hba:52}))
+            smart=dict(health=health),hba=dict(temperatures={hba:52},controllers={}))
 for key,data in groups.items():
     data.update(schema=1,source='fixture',group=key,boot='fixture',errors=[])
 (root/'local/demo.json').write_text(json.dumps(groups,ensure_ascii=False),encoding='utf8')

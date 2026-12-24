@@ -44,10 +44,21 @@ def listing(path):
         return []
 
 
+def controller_tool():
+    for exe in ('/opt/MegaRAID/storcli/storcli64','/opt/MegaRAID/perccli/perccli64',
+                '/opt/MegaRAID/perccli/perccli','/usr/sbin/storcli64','/usr/sbin/perccli64'):
+        if Path(exe).is_file():
+            return Path(exe)
+    return None
+
+
 def run(cmd, *args, timeout=4, allow_status=False):
     cwd = None
     if cmd == 'storcli64':
-        exe = Path('/opt/MegaRAID/storcli/storcli64')
+        exe = controller_tool()
+        if exe is None:
+            issue(cmd, 'missing', '未安装控制器工具')
+            return '', -1
         cwd = exe.parent
         try:
             for component in (*reversed(exe.parents), exe):
@@ -113,24 +124,69 @@ def storcli(*fields):
     return result
 
 
+def controller_pci(card):
+    try:
+        domain,bus,device,fn = (int(card[k]) for k in
+            ('Domain ID','Bus Number','Device Number','Function Number'))
+    except (KeyError,TypeError,ValueError):
+        parts = re.fullmatch(r'([\da-f]{1,4}):([\da-f]{2}):([\da-f]{2})[:.]([0-7]|0[0-7])',
+                             str(card.get('PCI Address','')).strip().lower())
+        if not parts:
+            return None
+        domain,bus,device,fn = (int(x,16) for x in parts.groups())
+    if 0<=domain<65536 and 0<=bus<256 and 0<=device<32 and 0<=fn<8:
+        return f'{domain:04x}:{bus:02x}:{device:02x}.{fn}'
+
+
+def controller_arrays(card):
+    volumes, disks = [], []
+    for v in card.get('VD LIST') or []:
+        if not isinstance(v,dict):
+            continue
+        pair = re.fullmatch(r'(\d+)/(\d+)',str(v.get('DG/VD','')).strip())
+        if pair:
+            volumes.append(dict(group=int(pair[1]),id=int(pair[2]),level=v.get('TYPE'),
+                                state=v.get('State'),size=v.get('Size'),name=v.get('Name')))
+    for p in card.get('PD LIST') or []:
+        if not isinstance(p,dict):
+            continue
+        pair = re.fullmatch(r'(\d+|-):(\d+)',str(p.get('EID:Slt','')).strip())
+        group = str(p.get('DG','')).strip()
+        disks.append(dict(enclosure=pair[1] if pair else None,slot=int(pair[2]) if pair else None,
+                          id=p.get('DID'),group=int(group) if group.isdecimal() else None,
+                          state=p.get('State'),size=p.get('Size'),model=p.get('Model'),bus=p.get('Intf')))
+    return dict(volumes=volumes,disks=disks)
+
+
 def hba():
     cards = storcli()
-    readings = storcli('temperature') if cards else {}
-    temperatures = {}
+    temperatures, controllers = {}, {}
     for key, card in cards.items():
-        if card.get('Driver Name') != 'mpt3sas':
+        addr = controller_pci(card)
+        if not addr or addr in controllers:
             continue
-        domain, bus, device, fn = (int(card[k]) for k in
-                                   ('Domain ID','Bus Number','Device Number','Function Number'))
-        addr = f'{domain:04x}:{bus:02x}:{device:02x}.{fn}'
-        for prop in readings.get(key, {}).get('Controller Properties', []):
-            if prop.get('Ctrl_Prop') == 'ROC temperature(Degree Celsius)':
-                value = num(prop.get('Value'))
-                if value is not None and -40 <= value <= 150:
-                    temperatures[addr] = value
-    if not temperatures and not errors:
-        issue('StorCLI','missing','未读取到控制器芯片温度')
-    return dict(temperatures=temperatures)
+        driver = card.get('Driver Name') or (Path('/sys/bus/pci/devices')/addr/'driver').resolve().name
+        if driver not in ('megaraid_sas','mpt3sas','mpi3mr','mpt2sas'):
+            continue
+        arrays = controller_arrays(card)
+        if driver=='megaraid_sas' or arrays['volumes']:
+            controllers[addr] = dict(index=key,model=card.get('Product Name'),**arrays)
+    try:
+        readings = storcli('temperature') if cards else {}
+        for key,card in cards.items():
+            addr = controller_pci(card)
+            if not addr:
+                continue
+            for prop in readings.get(key, {}).get('Controller Properties', []):
+                if prop.get('Ctrl_Prop') == 'ROC temperature(Degree Celsius)':
+                    value = num(prop.get('Value'))
+                    if value is not None and -40 <= value <= 150:
+                        temperatures[addr] = value
+    except (ValueError, KeyError, TypeError, AttributeError):
+        issue('ROC','missing','温度数据不可用')
+    if not temperatures and not controllers and not errors:
+        issue('RAID','missing','未读取到控制器数据')
+    return dict(temperatures=temperatures,controllers=controllers)
 
 
 def parse_ipmi(raw):
@@ -157,7 +213,12 @@ def ipmi():
     return dict(sensors=rows) if rows else {}
 
 
+NATIVE_ONLY = False
+
+
 def nvidia(processes=False):
+    if NATIVE_ONLY:
+        return []
     fields = ('gpu_uuid,pid,process_name,used_gpu_memory' if processes else
               'uuid,name,pci.bus_id,driver_version,temperature.gpu,utilization.gpu,'
               'memory.used,memory.total,power.draw,power.limit,pstate,fan.speed,ecc.errors.uncorrected.volatile.total')
@@ -268,20 +329,27 @@ def inventory():
             continue
         p = SYS/'block'/r['name']/'device'
         r.update(pci=pci(p), path=str(p.resolve()), sas=read(p/'sas_address'),
-                 seq=read(p.parent/'diskseq'), sata=sata_link(p))
+                 seq=read(p.parent/'diskseq'), sata=sata_link(p), raidLevel=read(p/'raid_level'))
         drives.append(r)
     hbas = []
     for p in listing(SYS/'scsi_host'):
-        driver = read(p/'proc_name','')
-        if 'sas' in driver or driver.startswith('mpt'):
-            hbas.append(dict(host=p.name, pci=pci(p), driver=driver, fw=read(p/'version_fw'),
-                             board=read(p/'board_name'), link=pcie(pci(p))))
+        addr = pci(p)
+        if not addr or any(h['pci']==addr for h in hbas):
+            continue
+        pci_dir = Path('/sys/bus/pci/devices')/addr
+        driver = (pci_dir/'driver').resolve().name if (pci_dir/'driver').exists() else read(p/'proc_name','')
+        raid = read(pci_dir/'class','').startswith('0x0104') or driver in (
+            'megaraid_sas','hpsa','smartpqi','aacraid','arcmsr','3w-sas','3w-9xxx','ips')
+        if raid or 'sas' in driver or driver.startswith(('mpt','mpi3')):
+            hbas.append(dict(host=p.name,pci=addr,driver=driver,raid=raid,
+                             fw=read(p/'version_fw') or read(p/'firmware_revision'),
+                             board=read(p/'board_name') or read(p/'model_name'),link=pcie(addr)))
     expanders = [dict(name=p.name, addr=read(SYS/'sas_device'/p.name/'sas_address'), vendor=read(p/'vendor_id'), rev=read(p/'product_rev'),
                       model=read(p/'product_id'), pci=pci(p)) for p in listing(SYS/'sas_expander')]
     model = re.search(r'model name\s*:\s*(.+)',read('/proc/cpuinfo',''))
     return dict(host=socket.gethostname(),
                 helper=Path('/usr/local/libexec/hardware-monitor/health.py').is_file(),
-                storcli=Path('/opt/MegaRAID/storcli/storcli64').is_file(),
+                storcli=bool(controller_tool()),
                 model=read(dmi/'product_name'), board=read(dmi/'board_name'),
                 maker=read(dmi/'sys_vendor'), kernel=os.uname().release,
                 cpuName=model[1] if model else None, cpus=cpus, hbas=hbas, expanders=expanders,
@@ -314,7 +382,12 @@ def raid():
 def sas():
     slots, phys = [], []
     for e in listing(SYS/'enclosure'):
-        for p in sorted(e.glob('ArrayDevice*')):
+        for p in listing(e):
+            if p.is_symlink() or not (p/'slot').is_file():
+                continue
+            kind = read(p/'type','').strip().lower()
+            if kind and kind not in ('device','array device','device slot','array device slot'):
+                continue
             n = num(read(p/'slot'))
             status = read(p/'status')
             blocks = [d.name for d in listing(p/'device/block')]
@@ -352,7 +425,7 @@ def state():
                 continue
             val = num(read(f))
             crit = num(read(p/(key+'_crit')))
-            sensors.append(dict(chip=chip, package=package, name=read(p/(key+'_label'),key), unit=unit,
+            sensors.append(dict(chip=chip, pci=pci(p), channel=key, package=package, name=read(p/(key+'_label'),key), unit=unit,
                                 value=val/scale if val is not None else None,
                                 crit=crit/scale if crit is not None else None))
     for p in listing(SYS/'net'):
@@ -364,7 +437,7 @@ def state():
     return dict(hw=sensors, interfaces=nets, slots=slots, phys=phys, arrays=raid(), processes=nvidia(True),
                 devices={p.name:read(p/'diskseq') for p in listing(SYS/'block') if not p.name.startswith('loop')},
                 pciLinks={p.name:pcie(p.name) for p in listing(Path('/sys/bus/pci/devices'))
-                          if read(p/'vendor')=='0x10de' or read(p/'class','').startswith(('0x0107','0x0108'))})
+                          if read(p/'vendor')=='0x10de' or read(p/'class','').startswith(('0x0104','0x0107','0x0108'))})
 
 
 def parse_smart(raw, rc):
@@ -423,6 +496,9 @@ def smart():
 
 GROUPS = {f.__name__:f for f in (fast, state, inventory, ipmi, smart)}
 if __name__ == '__main__':
+    if len(sys.argv)==3 and sys.argv[1] in ('fast','state') and sys.argv[2]=='--native' and 'fast' in GROUPS:
+        NATIVE_ONLY=True
+        sys.argv.pop()
     if len(sys.argv)!=2 or sys.argv[1] not in GROUPS:
         sys.exit(2)
     t = time.monotonic()
@@ -431,7 +507,7 @@ if __name__ == '__main__':
                   boot=read('/proc/sys/kernel/random/boot_id'), source='system', errors=errors)
     try:
         result.update(GROUPS[key]())
-    except (OSError, ValueError, KeyError, IndexError):
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
         issue(key,'read','数据不完整或读取失败')
     result['duration_ms'] = round((time.monotonic()-t)*1000)
     print(json.dumps(result,allow_nan=False))

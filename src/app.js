@@ -1,20 +1,21 @@
 import {icon,svg,gauge} from './icons.js'
-import {finite,ratio,rates,memory,slotStatus,slotKey,phyKey,mappedPhys,degraded,sensorAlert,Baseline,memberships} from './model.js'
+import {finite,ratio,rates,memory,slotStatus,slotKey,phyKey,mappedPhys,degraded,sensorAlert,Baseline,memberships,validateProfile,sensorReading,minimum,controllerSlots,bayLayout} from './model.js'
 const $=s=>document.querySelector(s)
 const tabs={home:'总览',gpu:'GPU',cpu:'CPU / 内存',sas:'SAS / 背板',disk:'磁盘 / RAID',net:'网络',ipmi:'IPMI'}
-const groups={fast:'快速指标',state:'硬件状态',inventory:'硬件清单',ipmi:'IPMI',smart:'SMART',hba:'直通卡温度'}
-const demo=window.preview?.demo, source=demo?'离线预览':window.preview?'SSH 实时':'Cockpit'
+const groups={fast:'快速指标',state:'硬件状态',inventory:'硬件清单',ipmi:'IPMI',smart:'SMART',hba:'存储控制器'}
+const demo=window.preview?.demo, source=demo?'离线':window.preview?'SSH 实时':'Cockpit'
 let page='home',period=2,range=300,paused=false,selected,autoIPMI=true
 const reversed=new Set()
 let I={},S={},F={},B={},H={},T={},R=rates(),prev,history=[],base=new Baseline()
 let meta={},jobs={},due={},rendering=false,boot
 const open=new Set()
-let logStatus=null, settings={},configError=false
+let logStatus=null, settings=validateProfile({}),configError=false
+const disabled=k=>settings.disabled.includes(k)||settings.nativeOnly&&['smart','ipmi','hba'].includes(k)
 const hasHelper=()=>elevated&&I.helper===true
-const hasHBA=()=>hasHelper()&&I.storcli&&I.hbas?.some(h=>h.driver==='mpt3sas')
+const hasHBA=()=>hasHelper()&&I.storcli&&I.hbas?.some(h=>['mpt3sas','mpt2sas','mpi3mr','megaraid_sas'].includes(h.driver))
 const logMount=()=>typeof settings.logging?.mount==='string'?settings.logging.mount:null
 async function loadSettings(){
-  if(window.preview){settings=window.preview.settings||{};return}
+  if(window.preview){settings=validateProfile(window.preview.settings||{});return}
   if(!window.cockpit?.file)return
   let file
   try{
@@ -24,7 +25,7 @@ async function loadSettings(){
     if(text){
       const config=JSON.parse(text)
       if(!config||typeof config!=='object'||Array.isArray(config))throw Error()
-      settings=config
+      settings=validateProfile(config)
     }
   }catch{configError=true}finally{file?.close()}
 }
@@ -35,7 +36,8 @@ const temp=x=>fmt(x,' °C')
 const size=x=>finite(x)?(x>=2**40?fmt(x/2**40,' TiB',2):fmt(x/2**30,' GiB')):'—'
 const speed=x=>finite(x)?(x>=1048576?fmt(x/1048576,' MiB/s',2):x>=1024?fmt(x/1024,' KiB/s'):fmt(x,' B/s')):'—'
 const time=t=>t?new Date(t).toLocaleTimeString('zh-CN',{hour12:false}):'—'
-const ip=name=>B.sensors?.find(s=>s.name===name)?.value
+const reading=name=>sensorReading(name,settings,S.hw,B.sensors)
+const ip=name=>reading(name).value
 const rw=x=>x==null?'未知':x?'只读':'读写'
 const join=(...a)=>a.filter(x=>x!=null&&x!=='').join(' · ')
 function el(tag,cls,...children) {
@@ -94,9 +96,9 @@ function card(label,key,value,unit,subtitle,to,color='blue',percent=null) {
 function toolbar(){
   const controls=row(btn([icon(paused?'play':'pause'),paused?'继续':'暂停'],()=>{
     paused=!paused;stop();if(!paused)restart();schedule()
-  }),btn([icon('refresh'),'刷新'],()=>refresh()),choose([1,2,5,10,30].map(n=>[n,n+' 秒']),period,n=>{
+  }),btn([icon('refresh'),'刷新'],()=>refresh()),choose([...new Set([1,2,5,10,30,period])].sort((a,b)=>a-b).map(n=>[n,n+' 秒']),period,n=>{
     period=n;due.fast=0
-  },'快速采样间隔'),btn(icon('theme'),()=>{
+  },'快速采样间隔'),btn('设置',showSettings),btn(icon('theme'),()=>{
     const root=document.documentElement
     root.dataset.mode=root.dataset.mode==='dark'?'light':root.dataset.mode==='light'?'auto':
       matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark'
@@ -112,6 +114,66 @@ function toolbar(){
   $('.actions').replaceChildren(...[info,demo?null:note('更新 '+time(live?.last)),controls].filter(Boolean))
   $('nav').replaceChildren(div('navlist',Object.entries(tabs).map(([k,label])=>btn([icon(k),label],()=>go(k),k===page?'active':''))))
 }
+function showSettings(){
+  const dlg=$('#preferences'),fields={}
+  const columns=el('input','')
+  columns.type='number';columns.min=0;columns.max=32;columns.value=settings.columns
+  const native=el('input','')
+  native.type='checkbox';native.checked=settings.nativeOnly
+  const panelText=el('textarea','')
+  panelText.rows=5;panelText.spellcheck=false
+  const options=el('textarea','')
+  options.rows=5;options.spellcheck=false
+  const format=panels=>'['+panels.map(p=>JSON.stringify(p)).join(',\n')+']'
+  panelText.value=format(settings.panels)
+  options.value=JSON.stringify({sensors:settings.sensors,interfaces:settings.interfaces,disabled:settings.disabled},null,2)
+  const template=()=>{
+    const slots=allSlots()
+    panelText.value=format([...new Set(slots.map(s=>s.box))].map(box=>({
+      name:box,box,slots:[...new Set(slots.filter(s=>s.box===box&&Number.isInteger(s.id)).map(s=>s.id))].sort((a,b)=>a-b)
+    })).filter(p=>p.slots.length))
+  }
+  const feedback=el('p','warnText')
+  feedback.setAttribute('role','alert')
+  function apply(save){
+    try{
+      const advanced=JSON.parse(options.value)
+      if(!advanced||Array.isArray(advanced)||typeof advanced!=='object'||Object.keys(advanced).some(k=>!['interfaces','sensors','disabled'].includes(k)))
+        throw Error('仅支持 sensors、interfaces、disabled')
+      const next=validateProfile({...advanced,panels:JSON.parse(panelText.value),columns:columns.valueAsNumber,nativeOnly:native.checked,
+        intervals:Object.fromEntries(Object.entries(fields).map(([k,input])=>[k,input.valueAsNumber]))})
+      if(save){
+        const link=el('a','')
+        link.href=URL.createObjectURL(new Blob([JSON.stringify(next,null,2)],{type:'application/json'}))
+        link.download='config.json'
+        link.click()
+        setTimeout(()=>URL.revokeObjectURL(link.href),2000)
+        return
+      }
+      stop();settings={...next,logging:settings.logging};period=next.intervals.fast
+      B={};T={};H={};meta={};history=[];F={};S={};R=rates();selected=null;reversed.clear();base=new Baseline()
+      dlg.close();render();restart()
+    }catch(e){feedback.textContent=e instanceof SyntaxError?'JSON 格式有误，请检查括号和逗号。':e.message}
+  }
+  const intervalFields=Object.entries(groups).map(([k,label])=>{
+    const input=fields[k]=el('input','')
+    input.type='number';input.min=minimum[k];input.max=3600;input.value=k==='fast'?period:settings.intervals[k]
+    return el('label','',label,input)
+  })
+  const names=[...(S.hw||[]).map(h=>[h.pci,h.chip,h.name].filter(Boolean).join('/')),...(B.sensors||[]).map(s=>s.name)]
+  $('#prefBody').replaceChildren(
+    div('heading',el('h2','','面板设置'),btn('关闭',()=>dlg.close())),
+    row(el('label','',native,' 仅系统接口'),note('使用 procfs、sysfs 和 lsblk，停用厂商工具、SMART 与 IPMI。')),
+    el('h3','','采样间隔（秒）'),div('intervals',intervalFields),
+    div('foot',el('label','','每行槽位数（0 自动） ',columns),btn('按检测结果填入',template)),
+    note('每组可设 name、box、columns 和 slots。按显示顺序填写槽号，或用 {"serial":"…"}、{"wwn":"…"} 指定设备。null 留空。'),
+    el('label','','背板分组',panelText),
+    el('label','','传感器别名、网口和停用的采集组',options),
+    fold('可用传感器与网口',div('path',join((S.interfaces||[]).map(x=>x.name).join(', '),names.join(', '))),'sensorNames'),
+    note('应用仅影响当前页面。导出的配置可能含设备标识，请勿公开。日志配置单独保留，不随导出文件下载。'),
+    feedback,row(btn('应用',()=>apply(false),'apply'),btn('导出配置',()=>apply(true))))
+  dlg.showModal()
+}
 function showInfo(){
   updateInfo()
   $('#sources').showModal()
@@ -120,10 +182,10 @@ function updateInfo() {
   $('#info').replaceChildren(el('h2','',source+' · 采集来源'),note(join(I.host,I.kernel,I.model,I.board)),
     table(['采集组','来源','上次成功','耗时','状态'],Object.keys(groups).map(k=>{
       const m=meta[k]||{}
-      return [groups[k],{fast:'/proc · nvidia-smi',state:'sysfs · MD · nvidia-smi',inventory:'DMI · lsblk · statvfs',ipmi:'ipmitool',smart:'smartctl',hba:'StorCLI · ROC'}[k],
-        demo?'示例数据':time(m.last),fmt(m.ms,' ms'),m.error||m.warn||m.limited||(k==='hba'&&!hasHBA()&&!demo?(hasHelper()?'无支持的控制器或工具':accessNote()):jobs[k]?'采集中':m.last?'正常':'等待')]
-    })),note('快速指标每 '+period+' 秒，硬件状态每 8 秒，清单每 2 分钟，卡温每分钟，SMART 每 5 分钟。'),
-    window.preview?null:note(hasHelper()?'管理员访问已启用。IPMI、SMART 和卡温使用独立只读程序。':accessNote()),
+      return [groups[k],{fast:settings.nativeOnly?'/proc':'/proc · nvidia-smi',state:settings.nativeOnly?'sysfs · MD':'sysfs · MD · nvidia-smi',inventory:'DMI · lsblk · statvfs',ipmi:'ipmitool',smart:'smartctl',hba:'StorCLI / PERC CLI'}[k],
+        demo?'示例数据':time(m.last),fmt(m.ms,' ms'),disabled(k)?'已停用':m.error||m.warn||m.limited||(k==='hba'&&!hasHBA()&&!demo?(hasHelper()?'无支持的控制器或工具':accessNote()):jobs[k]?'采集中':m.last?'正常':'等待')]
+    })),note('快速指标每 '+period+' 秒，硬件状态每 '+settings.intervals.state+' 秒，其他采样间隔可在设置里调整。'),
+    window.preview||settings.nativeOnly?null:note(hasHelper()?'管理员访问已启用。IPMI、SMART 和控制器明细使用独立只读程序。':accessNote()),
     window.preview?null:!logMount()?note('监控日志未启用'):div('',strong('监控日志'),div('path',logMount()+'/hardware-monitor-logs/monitor.jsonl'),
         note(logStatus?.failed?'写入失败，请检查挂载和目录权限':logStatus?
           '已写入 '+time(logStatus.last)+' · 当前文件 '+fmt(logStatus.size/1e6,' / 500 MB',3)+' · '+logStatus.files+' / 10 个文件':'等待首次写入')),
@@ -187,6 +249,10 @@ function alertItems(){
   for(const x of S.hw||[]) if(finite(x.crit)&&finite(x.value)&&x.value>=x.crit)add(x.name+' 达到临界值',temp(x.value),'cpu')
   for(const [d,s] of Object.entries(H.health||{})) if(s.status==='健康告警')add(d+' SMART 告警','检查磁盘健康报告','disk')
   for(const g of F.gpu||[]) if(ratio(g.used,g.total)>=90)add('显存占用 '+pct(ratio(g.used,g.total)),g.name+' · 核心 '+pct(g.util),'gpu','info')
+  for(const [pci,card] of Object.entries(T.controllers||{})){
+    for(const v of card.volumes)if(volumeBad(v.state))add('VD '+v.id+' · '+v.state,join(pci,v.level,v.name),'disk')
+    for(const d of card.disks)if(diskBad(d.state))add('PD '+d.id+' · '+d.state,join(pci,d.model),'disk')
+  }
   if(meta.ipmi?.error)add('IPMI 不可用',meta.ipmi.error+(meta.ipmi.last?' · 保留 '+time(meta.ipmi.last):''),'ipmi','info')
   if(Object.values(H.health||{}).some(d=>d.status==='权限不足'))add('SMART 权限不足',accessNote(),'disk','info')
   return issues
@@ -199,61 +265,68 @@ function alerts(){
   if(!issues.length)issues.push(div('empty',S.arrays?'当前可读项暂无告警':'等待硬件状态'))
   return panel('告警与提示',div('notices',issues),badge(critical?critical+' 项告警':S.arrays?'可读项无活动告警':'状态未知',critical?'bad':S.arrays?'good':'warm'))
 }
-function splitChassis(slots) {
-  return settings.layout==='12+2' && slots.length===16 &&
-    new Set(slots.map(s=>s.box)).size===1 && new Set(slots.map(s=>s.id)).size===16 &&
-    slots.every(s=>Number.isInteger(s.id)&&s.id>=0&&s.id<16)
+const allSlots=()=>[...(S.slots||[]),...controllerSlots(T.controllers)]
+const layout=()=>bayLayout(allSlots(),I.drives||[],settings)
+const volumeBad=s=>/^(dgrd|pdgd|ofln|offline|degraded|failed|partially degraded)$/i.test(s||'')
+const diskBad=s=>/^(ubad|failed|offln|ofln|offline|msng|missing|bad|fail)$/i.test(s||'')
+const hardwareCards=()=>[...new Set([...(I.hbas||[]).filter(h=>h.raid).map(h=>h.pci),...Object.keys(T.controllers||{})])]
+function hardwarePanels(detail=false){
+  return hardwareCards().map(addr=>{
+    const card=T.controllers?.[addr],host=I.hbas?.find(h=>h.pci===addr)
+    const os=(I.drives||[]).filter(d=>d.pci===addr)
+    const title=join('RAID 控制器',card?.model||host?.board||host?.driver,addr)
+    if(!card)return panel(title,[
+      note('内核可见设备 · '+(os.map(d=>join(d.name,d.raidLevel)).join(' / ')||'—')),
+      note('控制器未提供阵列明细，无法确认成员盘。')
+    ])
+    const members=v=>card.disks.filter(d=>d.group===v.group&&!/^(ghs|dhs|jbod|ugood|ubad)$/i.test(d.state))
+    const id=d=>d.slot==null?'PD '+(d.id??'?'):d.enclosure+':'+d.slot
+    return panel(title,[
+      table(['虚拟盘','级别','状态','容量','磁盘组','组内盘位'],card.volumes.map(v=>[
+        join('VD '+v.id,v.name),v.level,badge(v.state||'—',volumeBad(v.state)?'bad':/^opt(l|imal)$/i.test(v.state)?'good':'warm'),
+        v.size,'DG '+v.group,members(v).map(id).join(' / ')||'—'
+      ])),
+      detail?table(['机箱:槽位','设备号','状态','磁盘组','接口','型号','容量'],card.disks.map(d=>[
+        id(d),d.id,d.state,d.group,d.bus,d.model,d.size])):btn('物理盘清单',()=>go('disk'),'link'),
+      detail?note('同组虚拟盘可共用物理盘。热备、未配置和直通盘单独列出。'):null
+    ])
+  })
 }
-function driveLayout(slots) {
-  const extras=I.drives?.filter(d=>!slots.some(s=>s.disk===d.name))||[]
-  const match=(serial,tran)=>{
-    const found=extras.filter(d=>serial&&d.serial===serial&&d.tran===tran)
-    return found.length===1?found[0]:null
-  }
-  const internal=match(settings.internalSerial,'nvme')
-  const rear=splitChassis(slots)?match(settings.rearSerial,'sata'):null
-  return {extras,internal,rear}
-}
-function slotGrid(detail=false) {
-  const slots=[...(S.slots||[])].sort((a,b)=>a.box.localeCompare(b.box)||a.id-b.id)
-  const raid=memberships(I,S)
-  const split=splitChassis(slots)
-  const live=slots.filter(s=>s.disk).length
-  function side(key,title,items) {
+function slotGrid(detail=false){
+  const {panels,extras}=layout(),raid=memberships(I,S)
+  function side({name,columns,items},index){
+    const key=name+'/'+index
     if(reversed.has(key))items.reverse()
-    const count=items.filter(s=>s.disk).length
     const flip=()=>{if(reversed.has(key))reversed.delete(key);else reversed.add(key);render()}
-    return div('bays '+key,
-      div('foot',strong(title),note(count+' / '+items.length+' 在线')),
-      div('slots',items.map(s=>{
-      const state=slotStatus(s,base.lost.has(slotKey(s)))
-      const arrays=raid.filter(r=>r.slot===s).map(r=>r.array.name)
-      const label=[...new Set(arrays)].join(' / ')
+    const grid=div('slots',items.map(s=>{
+      if(s.unknown)return div('slot vacant',note(String(s.id)),strong('未映射'))
+      const state=s.physical?s.physical.state||'未知':slotStatus(s,base.lost.has(slotKey(s)))
+      const label=s.physical?(s.physical.group==null?'':'DG '+s.physical.group):
+        [...new Set(raid.filter(r=>r.slot===s||s.manual&&r.drive?.name===s.disk).map(r=>r.array.name))].join(' / ')
+      const style=s.physical?(diskBad(state)?'fault':/^onln|^online/i.test(state)?'online':'vacant'):
+        state==='在线'?'online':state==='空槽'?'vacant':'fault'
+      const click=()=>{
+        if(s.manual){go('disk');return}
+        selected=slotKey(s)
+        if(detail)render();else go('sas')
+      }
       return btn([row(el('i','led'),String(s.id??'?').padStart(2,'0')),div('vents'),
-        div('bayTitle',strong(s.disk||({'空槽':'空槽','原在线盘消失':'消失'}[state]||'未知')),label?badge(label,'info'):null)],
-        ()=>{selected=slotKey(s);if(detail)render();else go('sas')},
-        'slot '+(state==='在线'?'online':state==='空槽'?'vacant':'fault')+(detail&&selected===slotKey(s)?' picked':''),join(title,s.box,'槽 '+s.id,state,s.disk,label))
-    })),detail?btn((reversed.has(key)?'还原':'反转')+title,flip,'link'):null)
-  }
-  const other=slots.filter(s=>s.id>=12)
-  const {extras,internal,rear}=driveLayout(slots)
-  const internalDrive=d=>{
-    const label=d===internal?'机箱内 M.2':d.tran==='sata'?'SATA · 位置未核实':'其他磁盘'
-    const reading=H.health?.[d.name]?.temp??(d===internal&&extras.filter(x=>x.tran==='nvme').length===1?S.hw?.find(x=>x.chip==='nvme'&&x.name==='Composite')?.value:null)
-    return btn([strong(label),el('span','',d.name),note(d.model),note(join(d.sizeLabel||size(d.size),negotiated(d))),strong(temp(reading)),icon('right')],()=>go('disk'),'extraDrive')
+        div('bayTitle',strong(s.disk||(state==='空槽'?'空槽':state==='原在线盘消失'?'消失':'未知')),label?badge(label,'info'):null),
+        s.physical?note(state):null],click,
+        'slot '+style+(detail&&selected===slotKey(s)?' picked':''),join(name,'槽 '+s.id,state,s.disk,label))
+    }))
+    if(columns){
+      grid.style.gridTemplateColumns='repeat('+columns+',minmax(76px,1fr))'
+    }
+    return div('bays',div('foot',strong(name),note(items.filter(s=>s.disk).length+' / '+items.length+' 已识别')),
+      div('scroll',grid),detail?btn((reversed.has(key)?'还原':'反转')+name,flip,'link'):null)
   }
   return panel('硬盘位置',[
-    !slots.length?div('empty','未获取到 SES 槽位'):split?
-      div('chassis',side('front','前面板',slots.filter(s=>s.id<12)),
-        div('bays rear',div('foot',strong('后面板'),note('2 个盘位')),
-          div('rearPhysical',
-            rear?btn([div('foot',strong(rear.name),note(temp(H.health?.[rear.name]?.temp))),note(rear.model),note(negotiated(rear))],()=>go('disk'),'rearBay populated'):div('rearBay','未确认'),
-            div('rearBay',note('未确认'))),
-          note('SATA · 盘位按配置标注'))):
-      side('logical','逻辑槽位',slots),
-    split?fold('其他 SES 编号 12–15（'+other.filter(s=>s.disk).length+' 个在线）',side('logical','逻辑槽位',other),'unmapped'):null,
-    div('extraDrives',extras.filter(d=>d!==rear).sort((a,b)=>Number(b===internal)-Number(a===internal)).map(internalDrive)),
-    ],detail?note(join(S.slots?.[0]?.box,'SES 在线 '+live)):btn(['查看背板',icon('right')],()=>go('sas'),'link'))
+    panels.map(side),
+    !panels.length?note('没有可读的槽位映射。可在设置里按序列号或 WWN 指定位置。'):null,
+    extras.map(d=>btn([strong(d.name),note(d.model),note(join(d.tran,d.sizeLabel||size(d.size),negotiated(d))),
+      strong(temp(H.health?.[d.name]?.temp)),icon('right')],()=>go('disk'),'extraDrive'))
+  ],detail?btn('布局设置',showSettings,'link'):btn(['查看背板',icon('right')],()=>go('sas'),'link'))
 }
 function arrayCard(a,detail=false) {
   const mount=I.mounts?.find(x=>x.name===a.name)
@@ -270,29 +343,29 @@ function arrayCard(a,detail=false) {
     detail?facts([['阵列 UUID',a.uuid],['元数据',a.metadata],['内核状态',a.state],['阵列访问',rw(a.ro)],['逻辑容量',size(a.size*512)],['同步进度',a.progress]]):null,
     mount?div('mount',div('foot',note(mount.paths.map(p=>p.path+' · '+rw(p.ro)).join(' / ')),strong(pct(percent))),meter(percent),note('已用 '+size(mount.used)+' / '+size(mount.size))):note('未发现对应挂载'),
     !detail?btn(['磁盘详情',icon('right')],()=>go('disk'),'link'):null],
-    badge(ok?'成员在线':degraded(a)?'阵列降级':'待核对',ok?'good':degraded(a)?'bad':'warm'))
+    badge(a.state==='inactive'?'未激活':ok?'成员在线':degraded(a)?'阵列降级':'待核对',ok?'good':degraded(a)?'bad':'warm'))
 }
 function overview() {
   const m=memory(F.mem),g=F.gpu?.[0]||{},mem=ratio(m.used,m.total),vram=ratio(g.used,g.total)
-  const watts=ip('Total_Power')??S.hw?.find(x=>x.chip==='power_meter'&&x.unit==='W')?.value
+  const power=reading('Total_Power'),watts=power.value
   const delta=finite(ip('Outlet_Temp'))&&finite(ip('Inlet_Temp'))?ip('Outlet_Temp')-ip('Inlet_Temp'):null
   const packages=S.hw?.filter(x=>x.name.startsWith('Package'))||[]
   return [
     div('cards',card('CPU 使用率','cpu',num(R.cpu.use),'%',I.cpus?new Set(I.cpus.map(c=>c.socket)).size+' 路 · '+I.cpus.length+' 线程':'等待拓扑','cpu','blue',R.cpu.use),
       card('内存使用率','mem',num(mem),'%',size(m.used*1024)+' / '+size(m.total*1024),'cpu','teal',mem),
       card('GPU 利用率','gpu',num(g.util),'%',join('显存 '+pct(vram),temp(g.temp)),'gpu','purple',g.util),
-      card('整机功率','power',num(watts),'W',finite(ip('Total_Power'))?'IPMI · Total Power':finite(watts)?'ACPI · 电源计量':'无可用来源','ipmi','orange'),
-      card('进出风温差','air',num(delta),'°C',finite(delta)?temp(ip('Inlet_Temp'))+' → '+temp(ip('Outlet_Temp')):'IPMI 暂无读数','ipmi','cyan')),
+      card('整机功率','power',num(watts),'W',power.source||'无可用来源','ipmi','orange'),
+      card('进出风温差','air',num(delta),'°C',finite(delta)?temp(ip('Inlet_Temp'))+' → '+temp(ip('Outlet_Temp')):'温度数据不足','ipmi','cyan')),
     div('split',chart(),alerts()),
-    div('split',slotGrid(),S.arrays?.length?S.arrays.map(a=>arrayCard(a)):panel('磁盘 / RAID',note('未发现可读 MD 阵列'))),
-    (packages.length||I.hbas?.length||F.gpu?.length||S.hw?.some(x=>x.chip==='nvme'))?panel('温度速览',facts([...packages.map((p,i)=>['CPU '+i,temp(p.value)]),...(F.gpu||[]).map((x,i)=>['GPU '+i,temp(x.temp)]),...(I.hbas||[]).map(h=>[h.board||'直通卡',cardTemp(h)]),...(S.hw||[]).filter(x=>x.chip==='nvme'||x.chip?.startsWith('pch')).map(x=>[join(x.chip,x.name),temp(x.value)])])):null
+    div('split',slotGrid(),div('arrayStack',...(S.arrays||[]).map(a=>arrayCard(a)),...hardwarePanels(),!S.arrays?.length&&!hardwareCards().length?panel('磁盘 / RAID',note('未检测到 Linux MD 或 RAID 控制器')):null)),
+    (packages.length||I.hbas?.length||F.gpu?.length||S.hw?.some(x=>x.chip==='nvme'))?panel('温度速览',facts([...packages.map(p=>[p.name,temp(p.value)]),...(F.gpu||[]).map((x,i)=>['GPU '+i,temp(x.temp)]),...(I.hbas||[]).map(h=>[h.board||h.driver||'存储控制器',cardTemp(h)]),...(S.hw||[]).filter(x=>x.chip==='nvme'||x.chip?.startsWith('pch')).map(x=>[join(x.chip,x.name),temp(x.value)])])):null
   ]
 }
 function linkInfo(l={},prefix='current'){
   return l?.[prefix+'_link_speed']?l[prefix+'_link_speed']+(l[prefix+'_link_width']?' ×'+l[prefix+'_link_width']:''):'—'
 }
 function gpuPage(){
-  if(!F.gpu?.length)return panel('GPU',note(meta.fast?.warn||'未检测到 NVIDIA GPU'))
+  if(!F.gpu?.length)return panel('GPU',note(settings.nativeOnly?'仅系统接口模式已停用 nvidia-smi':meta.fast?.warn||'未检测到 NVIDIA GPU'))
   return F.gpu.map((g,i)=>panel('GPU '+i+' · '+g.name,[
     div('pair', [['核心利用率',g.util],['显存 · '+num(g.used)+' / '+num(g.total)+' MiB',ratio(g.used,g.total)]].map(([l,v])=>div('metric',note(l),strong(pct(v)),meter(v)))),
     facts([['温度',temp(g.temp)],['功耗 / 上限',fmt(g.power,' W')+' / '+fmt(g.limit,' W')],['风扇',finite(g.fan)?pct(g.fan):'N/A'],['易失不可纠正 ECC',g.ecc],
@@ -310,7 +383,7 @@ function cpuPage(){
     div('pair',[...new Set(cpus.map(c=>c.socket))].map(k=>{
       const list=cpus.filter(c=>c.socket===k).sort((a,b)=>a.id-b.id)
       return panel('CPU '+k,[
-        facts([['核心 / 线程',new Set(list.map(c=>c.core)).size+' / '+list.length],['NUMA',[...new Set(list.map(c=>c.node))].join(', ')],['I/O 等待',pct(R.sockets[k]?.wait)],['封装温度',temp(S.hw?.find(x=>x.name==='Package id '+k)?.value??ip('CPU'+k+'_Temp'))]]),
+        facts([['核心 / 线程',new Set(list.map(c=>c.core)).size+' / '+list.length],['NUMA',[...new Set(list.map(c=>c.node))].join(', ')],['I/O 等待',pct(R.sockets[k]?.wait)],['封装温度',temp(settings.sensors['CPU'+k+'_Temp']?ip('CPU'+k+'_Temp'):S.hw?.find(x=>x.name==='Package id '+k)?.value??ip('CPU'+k+'_Temp'))]]),
         div('cores',list.map(c=>div('core',note('#'+c.id),strong(pct(R.cores['cpu'+c.id]?.use)),meter(R.cores['cpu'+c.id]?.use))))
       ],badge(pct(R.sockets[k]?.use),'info'))
     })),panel('系统内存',[meter(ratio(m.used,m.total)),facts([['总量',size(m.total*1024)],['已用',size(m.used*1024)],['可用',size(m.available*1024)],['缓存',size(F.mem?.Cached*1024)],['交换分区已用',size((F.mem?.SwapTotal-F.mem?.SwapFree)*1024)]])]),
@@ -319,8 +392,13 @@ function cpuPage(){
 const ioLabels=['设备','读取','写入','IOPS','平均读延时','平均写延时','忙碌率']
 const ioRow=(name,v={})=>[name,speed(v.read),speed(v.write),num(v.iops),fmt(v.rlat,' ms',2),fmt(v.wlat,' ms',2),pct(v.busy)]
 function cardTemp(h){
+  const key='Controller/'+h.pci
+  if(settings.sensors[key])return temp(ip(key))
+  const native=(S.hw||[]).filter(x=>x.pci===h.pci&&x.unit==='°C'&&finite(x.value))
+  if(native.length===1)return temp(native[0].value)+' · hwmon'
   if(demo)return temp(T.temperatures?.[h.pci])
-  if(!hasHBA()||h.driver!=='mpt3sas')return !I.storcli||h.driver!=='mpt3sas'?'未提供':!I.helper?'未安装辅助程序':'需要管理员访问'
+  if(disabled('hba')||!I.storcli)return '未提供'
+  if(!hasHelper())return !I.helper?'未安装辅助程序':'需要管理员访问'
   if(meta.hba?.error)return '读取失败'
   return temp(T.temperatures?.[h.pci])
 }
@@ -348,21 +426,23 @@ function phyTable(ports){
   ]))
 }
 function sasPage(){
-  const slots=S.slots||[],phys=S.phys||[],drives=I.drives||[]
+  const slots=allSlots(),phys=S.phys||[],drives=I.drives||[]
   const slot=slots.find(s=>slotKey(s)===selected)||slots.find(s=>s.disk)||slots[0]
   if(slot)selected=slotKey(slot)
   const disk=drives.find(d=>d.name===slot?.disk)
   const ports=slot?mappedPhys(slot,phys):[]
   const arrays=memberships(I,S).filter(r=>r.slot===slot)
-  const side=slot&&splitChassis(slots)?(slot.id<12?'前面板':'未映射 SES'):null
-  return [slotGrid(true),slot?panel(join(side,'槽位 '+slot.id,slot.disk||slot.element),[
+  const side=slot?.box
+  return [slotGrid(true),slot?.physical?panel(join(side,'槽位 '+slot.id,slot.disk),
+    facts([['型号',slot.physical.model],['状态',slot.status],['磁盘组',slot.physical.group],['容量',slot.physical.size],['接口',slot.physical.bus]])):
+    slot?panel(join(side,'槽位 '+slot.id,slot.disk||slot.element),[
     facts([['SES',join(slot.box,slot.element,slot.status)],['型号',disk?.model],['序列号',disk?.serial],['WWN',disk?.wwn],['SAS 地址',slot.sas],['关联 PHY',ports.map(x=>x.name).join(', ')||'映射未知']]),
       arrays.map(r=>btn([icon('disk'),join(r.array.name,r.array.level?.toUpperCase(),r.member.name,'角色 '+(r.member.role??'—'),r.member.state),icon('right')],()=>go('disk'),'link')),
       el('p','path',slot.path),ports.length?phyTable(ports):null,disk?healthTable([disk]):null
   ],badge(slotStatus(slot,base.lost.has(slotKey(slot))),slot.disk?'good':'warm')):null,
   ...(I.hbas||[]).map(h=>panel(join(h.board,h.host,h.driver),[
-    facts([['PCI 地址',h.pci],['固件',h.fw],['PCIe 协商',linkInfo(S.pciLinks?.[h.pci]||h.link)],['PCIe 能力',linkInfo(h.link,'max')],['卡温 · ROC',cardTemp(h)]]),
-    table(ioLabels.slice(0,-1),[ioRow('下挂磁盘合计',R.hbas[h.pci]).slice(0,-1)]),
+    facts([['PCI 地址',h.pci],['固件',h.fw],['PCIe 协商',linkInfo(S.pciLinks?.[h.pci]||h.link)],['PCIe 能力',linkInfo(h.link,'max')],['卡温',cardTemp(h)]]),
+    table(ioLabels.slice(0,-1),[ioRow('系统块设备合计',R.hbas[h.pci]).slice(0,-1)]),
     note('按同一 PCI 控制器下的整盘汇总，时延按请求数加权。'+drives.filter(d=>d.pci===h.pci).map(d=>d.name).join(' · '))
   ])),panel('扩展器与 PHY 计数',[
     ...(I.expanders||[]).map(x=>el('p','',join(x.vendor,x.model,x.rev,x.name,x.addr))),
@@ -376,19 +456,19 @@ function events(k){
 function diskPage(){
   const drives=I.drives||[],arrays=S.arrays||[]
   const raid=memberships(I,S)
-  const {rear,internal}=driveLayout(S.slots||[])
-  return [panel('物理磁盘 I/O',table(ioLabels,drives.map(d=>ioRow(d.name,R.drives[d.name])))),
+  const {placements}=layout()
+  return [...hardwarePanels(true),panel('系统块设备 I/O',table(ioLabels,drives.map(d=>ioRow(d.name,R.drives[d.name])))),
     panel('逻辑阵列 I/O',[table(ioLabels,arrays.map(d=>ioRow(d.name,R.drives[d.name]))),note('以 Linux MD 内核状态为准，UDisks 成员映射可能不同。')]),
     ...arrays.map(a=>arrayCard(a,true)),
-    panel('整盘清单',table(['设备','协商速率','所属阵列 / 成员','型号','序列号','WWN','接口','容量','十进制','位置 / 槽位','分区'],drives.map(d=>[
-      d.name,negotiated(d),raid.filter(r=>r.drive===d).map(r=>join(r.array.name,r.member.name)).join(' / ')||'—',d.model,d.serial,d.wwn,d.tran,d.sizeLabel||size(d.size),fmt(d.size/1e9,' GB'),d===rear?'后面板 SATA':d===internal?'机箱内 M.2':S.slots?.find(s=>s.disk===d.name)?.id,I.partitions?.filter(p=>p.pkname===d.name).map(p=>p.name).join(', ')||'—']))),
+    panel('块设备清单',table(['设备','来源 / RAID 级别','协商速率','所属阵列 / 成员','型号','序列号','WWN','接口','容量','十进制','位置 / 槽位','分区'],drives.map(d=>[
+      d.name,d.raidLevel||(hardwareCards().includes(d.pci)?'RAID 控制器 · 类型未核实':d.tran),negotiated(d),raid.filter(r=>r.drive===d).map(r=>join(r.array.name,r.member.name)).join(' / ')||'—',d.model,d.serial,d.wwn,d.tran,d.sizeLabel||size(d.size),fmt(d.size/1e9,' GB'),placements.get(d.name),I.partitions?.filter(p=>p.pkname===d.name).map(p=>p.name).join(', ')||'—']))),
     panel('文件系统与挂载',[
       table(['设备','挂载路径','格式','容量','已用','用户可用','保留','文件系统 UUID'],(I.mounts||[]).map(m=>[m.name,div('',m.paths.map(p=>div('',p.path+' · '+rw(p.ro)))),m.fs,size(m.size),size(m.used),size(m.free),size(m.size-m.used-m.free),m.uuid])),
       note('同设备和 UUID 的绑定挂载只计一次。1 GiB = 2³⁰ 字节，1 GB = 10⁹ 字节。用户可用空间不含保留量。')]),
-    panel('SMART 健康',[healthTable(drives),note('5 / 188 / 197 / 198 / 199 为厂商原始值，括号内为增量。休眠或透传未经确认时跳过。')],btn('读取健康',()=>sample('smart',true))),events('disk')]
+    panel('SMART 健康',[healthTable(drives),note('5 / 188 / 197 / 198 / 199 为厂商原始值，括号内为增量。休眠或透传未经确认时跳过。')],disabled('smart')?note('已停用'):btn('读取健康',()=>sample('smart',true))),events('disk')]
 }
 function netPage(){
-  const list=S.interfaces||[]
+  const list=(S.interfaces||[]).filter(x=>!settings.interfaces.length||settings.interfaces.includes(x.name))
   const network=items=>table(['接口','链路','PCI / 驱动','协商速率','接收','发送','接收占用','发送占用','错误 RX / TX','丢包 RX / TX','新增错误 / 丢包'],items.map(n=>{
     const v=R.nets[n.name]||{},a=F.nets?.[n.name]||[]
     return [n.name,badge(n.status||'未知',n.status==='up'?'good':'warm'),join(n.pci,n.driver),fmt(n.speed,' Mb/s'),speed(v.rx),speed(v.tx),fmt(v.rxPct,'%',4),fmt(v.txPct,'%',4),num(a[2])+' / '+num(a[3]),num(a[4])+' / '+num(a[5]),num(v.errors)+' / '+num(v.drops)]
@@ -396,12 +476,13 @@ function netPage(){
   return [panel('物理接口',network(list.filter(n=>n.physical))),panel('虚拟网络',fold('网桥、隧道与虚拟接口 · '+list.filter(n=>!n.physical).length,network(list.filter(n=>!n.physical)),'virtual'))]
 }
 function ipmiPage(){
+  if(disabled('ipmi'))return panel('硬件传感器 · hwmon',hwTable(S.hw||[]),note('IPMI 已停用'))
   const sensors=B.sensors||[],missing=sensors.filter(s=>s.value==null)
   const sensorTable=list=>table(['名称','读数','单位','状态','下不可恢复','下临界','下非临界','上非临界','上临界','上不可恢复'],
     list.map(s=>[s.name,s.value,s.unit,s.unit==='discrete'?s.status:badge(s.status,sensorAlert(s)?'bad':s.value==null?'warm':'good'),...s.limits]))
   return [panel('IPMI 传感器',[
     el('p','',join(meta.ipmi?.error,'上次成功 · '+(demo?'示例数据':time(meta.ipmi?.last)))),
-    note('Margin 为距阈值的余量。离散事件保留十六进制原值。整机功率优先读取 Total_Power，ACPI 仅作备用。'),
+    note('Margin 为距阈值的余量。离散事件保留十六进制原值。整机功率优先读取匹配的 hwmon 传感器。'),
     hwTable((S.hw||[]).filter(x=>x.unit==='W'||x.chip==='nvme'||x.chip?.startsWith('pch')))
   ],row(btn(autoIPMI?'改为手动':'恢复自动',()=>{autoIPMI=!autoIPMI;due.ipmi=0;render()}),btn('立即读取',()=>sample('ipmi',true)))),
   ...[['温度','degrees C'],['风扇','RPM'],['供电','Watts','Volts'],['离散事件','discrete'],['其他']].map(([title,...units])=>{
@@ -424,7 +505,7 @@ function render(){
   const main=$('main')
   main.replaceChildren(...[banner,...[pages[page]()].flat(Infinity)].filter(Boolean))
   document.querySelectorAll('main .scroll,main .notices').forEach((e,i)=>{if(scroll[i])e.scrollTo(...scroll[i])})
-  if(focus>=0)document.querySelectorAll(focusable)[focus]?.focus({preventScroll:true})
+  if(focus>=0&&!$('#preferences').open)document.querySelectorAll(focusable)[focus]?.focus({preventScroll:true})
   if($('#sources').open)updateInfo()
 }
 function schedule(){
@@ -454,13 +535,14 @@ function watchAccess(){
   proxy.wait(changed)
 }
 async function collect(key,signal) {
-  if(window.preview)return window.preview.sample(key,signal)
+  const native=settings.nativeOnly&&['fast','state'].includes(key)
+  if(window.preview)return window.preview.sample(key,signal,native)
   if(!window.cockpit)throw Error('Cockpit API 不可用')
   const user=await cockpit.user()
   if(!user.home?.startsWith('/')||signal.aborted)throw Error('无法定位用户目录')
   const privileged=hasHelper()&&(key==='ipmi'||key==='smart'||key==='hba')
   const path=privileged?'/usr/local/libexec/hardware-monitor/health.py':user.home+'/.local/share/cockpit/hardware-monitor/collector.py'
-  const proc=cockpit.spawn(['/usr/bin/python3','-I','-B',path,key],{superuser:privileged?'require':false,err:'message'})
+  const proc=cockpit.spawn(['/usr/bin/python3','-I','-B',path,key,...(native?['--native']:[])],{superuser:privileged?'require':false,err:'message'})
   signal.addEventListener('abort',()=>proc.close('cancelled'),{once:true})
   const output=await proc
   const data=JSON.parse(output)
@@ -524,6 +606,7 @@ async function record(group,sample,events=[]) {
   }
 }
 async function sample(k,manual=false) {
+  if(disabled(k))return
   if(!demo&&k==='hba'&&!hasHBA())return
   if(!window.preview&&elevated&&!I.drives&&jobs.inventory&&['smart','ipmi'].includes(k))return
   if(jobs[k]||hidden()||(!manual&&(paused||(k==='ipmi'&&!autoIPMI))))return
@@ -546,12 +629,13 @@ async function sample(k,manual=false) {
     if(jobs[k]!==ctl)return
     meta[k]={...old,ms:Math.round(performance.now()-started),error:ctl.signal.aborted?'采集超时':window.preview||k==='ipmi'?e.message:'采集失败，请检查安装目录和权限'}
     if(k==='fast')prev=null
+    if(k==='hba')T={}
     void record(k,null)
   } finally {
     clearTimeout(timer)
     if(jobs[k]===ctl){
       delete jobs[k]
-      const seconds={fast:period,state:8,inventory:120,hba:60,smart:300,ipmi:Math.min(300,Math.max(meta.ipmi?.error?120:45,(meta.ipmi?.ms||0)*.004))}[k]
+      const seconds=k==='fast'?period:k==='ipmi'?Math.max(settings.intervals.ipmi,meta.ipmi?.error?120:0,(meta.ipmi?.ms||0)*.004):settings.intervals[k]
       due[k]=demo?Infinity:Date.now()+Math.max(250,seconds*1000-(k==='fast'?performance.now()-started:0))
       schedule()
     }
@@ -573,6 +657,7 @@ window.addEventListener('pagehide',()=>stop())
 window.addEventListener('pageshow',event=>{if(event.persisted)visibility()})
 render()
 loadSettings().then(()=>{
+  period=settings.intervals.fast
   watchAccess()
   setInterval(tick,250)
   tick()

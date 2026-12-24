@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT/'dist/health.py'
-NAMES = {'issue','read','num','listing','run','ipmi','parse_ipmi','smart','parse_smart','pci','hba','storcli'}
+NAMES = {'issue','read','num','listing','run','ipmi','parse_ipmi','smart','parse_smart','pci','hba','storcli','controller_arrays','controller_tool','controller_pci'}
 
 
 def build():

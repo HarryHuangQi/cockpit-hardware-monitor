@@ -53,30 +53,32 @@ python -B tools/admin.py install
 
 - **IPMI** 需要本地 BMC 接口和 ipmitool，使用 `sensor list`。
 - **SMART** 需要 smartctl。默认跳过未经确认的 SAT 透传设备。只有确认控制器、设备及休眠保护兼容后，才在开发机私有文件 `local/verified-sat.json` 中填写数组，每项为两个字符串组成的数组，依次为磁盘 sysfs WWID（`naa.` 加 16 位小写十六进制数）和控制器 PCI 地址（如 `0000:03:00.0`）。重新安装辅助程序生效。这份清单不会打包。
-- **直通卡温度** 依赖 mpt3sas 和已有的 `/opt/MegaRAID/storcli/storcli64`，只运行 `/call show J nolog` 和 `/call show temperature J nolog`。只显示成功匹配控制器编号和 PCI 地址的 ROC 温度。部分型号及固件不提供此读数。
+- **硬 RAID 与卡温** 优先使用内核提供的设备、RAID 级别和 hwmon 读数。需要控制器明细时，请使用新版辅助程序，升级时加 `--with-health`。支持的工具路径包括 `/opt/MegaRAID/storcli/storcli64`、`/opt/MegaRAID/perccli/perccli64`、`/opt/MegaRAID/perccli/perccli`、`/usr/sbin/storcli64` 和 `/usr/sbin/perccli64`。只调用 `/call show J nolog` 和 `/call show temperature J nolog`，命令见 [Broadcom 手册](https://docs.broadcom.com/doc/12352476)。不会安装工具、修改阵列或探测未核验的透传路径。
+- **硬 RAID 的成员关系** 取自兼容工具返回的 `VD LIST` 和 `PD LIST`，按控制器 PCI 地址和磁盘组编号关联。同组的多个虚拟盘可以共用一批物理盘。槽位键包含控制器和机箱编号。不同固件的字段可能不同，没有明细时只能查看内核可见的设备。控制器未报告的空槽也不会自动补齐。
 - **GPU** 通过 nvidia-smi 查询 NVIDIA 计算进程和设备指标。无 GPU 时其他页面仍可使用。
 
 ## 可选的主机配置
 
-服务器上的 `~/.config/hardware-monitor/config.json` 为 UTF-8 JSON。不存在时显示 SES 逻辑槽位，关闭日志。每次修改后刷新页面。以下字段互相独立，不使用的配置可以删去。
+默认按机箱显示系统报告的槽位，关闭日志。打开「设置」，点「按检测结果填入」后修改。应用只影响当前页面，导出的文件不含日志目标。要保留设置，请在服务器上将配置合并到登录用户的 `~/.config/hardware-monitor/config.json`，使用 UTF-8 编码，建议文件权限为 `0600`。刷新后生效。升级旧版时请用 `panels` 重新定义原先的固定布局。
 
 ```json
 {
-  "layout": "12+2",
-  "rearSerial": "DEMO-01",
-  "internalSerial": "DEMO-05",
-  "logging": {
-    "mount": "/mnt/monitor",
-    "uuid": "REPLACE-WITH-FILESYSTEM-UUID"
-  }
+  "panels": [
+    {"name": "Shelf A", "box": "ENC-01", "columns": 3, "slots": [5, 4, 3, 2, 1, 0]},
+    {"name": "Boot", "columns": 2, "slots": [{"serial": "DEMO-01"}, null]}
+  ],
+  "nativeOnly": true
 }
 ```
 
-仅在确认机箱有 12 个前置槽、2 个后置槽，且单个 SES 机箱报告编号 0–15 时使用 `12+2`。前置槽为 0–11，12–15 单独折叠。后置 SATA 和内部 NVMe 按实际序列号匹配，不根据盘符猜测位置。示例值需要替换。
+- `panels` 按数组顺序显示。用检测结果中的 `box` 区分机箱。有多组同号槽位时必须指定来源。数字对应实际槽号，`null` 占位，序列号和 WWN 只匹配唯一的系统磁盘。未分组槽位另列。全局和分组都可设 `columns`，0 自动，1–32 固定。
+- `interfaces` 是网络页要显示的接口名数组，默认全部显示。`sensors` 将 `Inlet_Temp`、`Outlet_Temp`、`Total_Power`、`CPU0_Temp` 或 `Controller/0000:05:00.0` 等项目映射到传感器名称。可填 `芯片/名称` 或 `PCI地址/芯片/名称` 区分 hwmon 同名读数。单位须匹配，优先使用唯一的 hwmon 读数，再查 IPMI。
+- `intervals` 按秒设置。快速指标、硬件状态、硬件清单、IPMI、SMART、控制器对应 `fast`、`state`、`inventory`、`ipmi`、`smart`、`hba`。下限依次为 1、3、30、30、60、30 秒，上限均为 3600 秒。
+- `disabled` 可单独停用 `ipmi`、`smart`、`hba`，例如 `["ipmi","smart"]`。`nativeOnly` 设为 `true` 后全部停用，并跳过 nvidia-smi。默认值为 `false`。
 
 ## 可选的日志
 
-在服务器上先用 `findmnt -no SOURCE,UUID,TARGET -M /mnt/monitor` 核对独立数据盘的实际挂载点和文件系统 UUID。确认设备、目录和剩余空间后，在该盘根目录准备 `hardware-monitor-logs` 子目录，所有者为 Cockpit 登录用户，权限 `0700`。此目录只用于本插件。把实际挂载点与 UUID 写入上述配置，点击顶栏采集状态查看写入结果。
+在服务器上先用 `findmnt -no SOURCE,UUID,TARGET -M /mnt/monitor` 核对独立数据盘的实际挂载点和文件系统 UUID。确认设备、目录和剩余空间后，在该盘根目录准备 `hardware-monitor-logs` 子目录，所有者为 Cockpit 登录用户，权限 `0700`。此目录只用于本插件。把 `"logging": {"mount": "/mnt/monitor", "uuid": "REPLACE-WITH-FILESYSTEM-UUID"}` 加到配置的顶层，替换为实际挂载点和 UUID，点击顶栏采集状态查看写入结果。
 
 仅支持有 `/dev/disk/by-uuid` 设备链接的独立块设备文件系统根挂载。挂载路径请使用字母、数字、斜杠、连字符、点或下划线。拒绝根分区、目录符号链接及 UUID 不匹配的目标。无法写入时显示提示，不会改写到其他磁盘。
 

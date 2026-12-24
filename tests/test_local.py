@@ -29,6 +29,35 @@ class TestCollector(unittest.TestCase):
                 self.assertEqual(c.hba()['temperatures'],expected)
                 self.assertEqual(run.call_args.args,('storcli64','/call','show','temperature','J','nolog'))
 
+    def test_hwraid(self):
+        first={'PCI Address':'00:0b:00:00','Driver Name':'megaraid_sas',
+               'VD LIST':[{'DG/VD':'0/2','TYPE':'RAID5','State':'Dgrd'}],
+               'PD LIST':[{'EID:Slt':'11:0','DID':1,'DG':0,'State':'Onln'},
+                          {'EID:Slt':'11:3','DID':2,'DG':'-','State':'GHS'}]}
+        second={**first,'PCI Address':'00:0c:00:00','PD LIST':[]}
+        with patch.object(c,'storcli',side_effect=[{0:first,1:second,2:{}},{}]):
+            cards=c.hba()['controllers']
+        a=cards['0000:0b:00.0']
+        self.assertEqual(a['volumes'][0]['state'],'Dgrd')
+        self.assertEqual(a['volumes'][0]['group'],a['disks'][0]['group'])
+        self.assertIsNone(a['disks'][1]['group'])
+        self.assertEqual(cards['0000:0c:00.0']['disks'],[])
+
+    def test_native(self):
+        with patch.object(c,'NATIVE_ONLY',True),patch.object(c,'run') as run:
+            self.assertEqual(c.nvidia(),[])
+            self.assertEqual(c.nvidia(True),[])
+            run.assert_not_called()
+        with tempfile.TemporaryDirectory(dir=root/'local') as tmp:
+            sysfs=Path(tmp)
+            p=sysfs/'enclosure'/'A'/'SLOT 001'
+            p.mkdir(parents=True)
+            for k,v in dict(type='device',slot='1',status='not installed').items():
+                (p/k).write_text(v)
+            with patch.object(c,'SYS',sysfs):
+                slots,_=c.sas()
+            self.assertEqual([(x['box'],x['id']) for x in slots],[('A',1)])
+
     def test_journal(self):
         sample={'source':'system','group':'hba','temperatures':{'0000:03:00.0':58}}
         line=j.encode(json.dumps({'group':'hba','sample':sample}).encode())
