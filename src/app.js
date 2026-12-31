@@ -1,3 +1,4 @@
+import {setupAppearance,updateBrand,cycleMode,openAppearance} from './appearance.js'
 import {tr,message,language,preference,selectLanguage} from './i18n.js'
 import {icon,svg,gauge} from './icons.js'
 import {finite,ratio,rates,memory,slotStatus,slotKey,phyKey,mappedPhys,degraded,sensorAlert,Baseline,memberships,validateProfile,sensorReading,minimum,controllerSlots,bayLayout} from './model.js'
@@ -123,17 +124,14 @@ function toolbar(){
     paused=!paused;stop();if(!paused)restart();schedule()
   }),btn([icon('refresh'),tr('刷新')],()=>refresh()),choose([...new Set([1,2,5,10,30,period])].sort((a,b)=>a-b).map(n=>[n,n+tr(' 秒')]),period,n=>{
     period=n;due.fast=0
-  },tr('快速采样间隔')),btn(tr('设置'),showSettings),btn(icon('theme'),()=>{
-    const root=document.documentElement
-    root.dataset.mode=root.dataset.mode==='dark'?'light':root.dataset.mode==='light'?'auto':
-      matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark'
-  },'',tr('切换明暗主题')))
+  },tr('快速采样间隔')),btn(tr('设置'),showSettings),btn(tr('外观'),openAppearance),btn(icon('theme'),cycleMode,'',tr('切换明暗主题')))
   const live=meta.fast
   const status=demo?tr('模拟数据'):paused?tr('已暂停'):live?.error?tr('连接异常'):live?.last?tr('采集中'):tr('正在连接')
   const info=btn([el('i','dot'),tr(source), ' · ',status,icon('info')],showInfo,'source '+(demo||paused?'warm':live?.error?'bad':''))
   if(!$('.mast')){
-    $('#top').append(div('mast',row(div('brand',icon('sas')),div('identity')),div('actions',div('sampling'),languagePicker())))
+    $('#top').append(div('mast',row(setupAppearance({key:'hardware-monitor.appearance',defaultColor:'#1964cc'}),div('identity')),div('actions',div('sampling'),languagePicker())))
   }
+  updateBrand()
   $('.identity').replaceChildren(el('h1','',I.host||'Cockpit',el('span','divider','/'),tr('硬件监控中心')),
     note(join(I.maker,I.model,I.board)||tr('服务器硬件监控')))
   $('.sampling').replaceChildren(...[info,demo?null:note(tr('更新 ')+time(live?.last)),controls].filter(Boolean))
@@ -344,7 +342,7 @@ function slotGrid(detail=false){
       grid.style.gridTemplateColumns='repeat('+columns+',minmax(76px,1fr))'
     }
     return div('bays',div('foot',strong(name),note(items.filter(s=>s.disk).length+' / '+items.length+tr(' 已识别'))),
-      div('scroll',grid),detail?btn((reversed.has(key)?tr('还原'):tr('反转'))+name,flip,'link'):null)
+      div('scroll',grid),detail?btn((reversed.has(key)?tr('还原')+(language==='en'?' ':''):tr('反转'))+name,flip,'link'):null)
   }
   return panel(tr('硬盘位置'),[
     panels.map(side),
@@ -534,7 +532,7 @@ function render(){
   const main=$('main')
   main.replaceChildren(...[banner,...[pages[page]()].flat(Infinity)].filter(Boolean))
   document.querySelectorAll('main .scroll,main .notices').forEach((e,i)=>{if(scroll[i])e.scrollTo(...scroll[i])})
-  if(focus>=0&&!$('#preferences').open)document.querySelectorAll(focusable)[focus]?.focus({preventScroll:true})
+  if(focus>=0&&!$('#preferences').open&&!$('#appearance').open)document.querySelectorAll(focusable)[focus]?.focus({preventScroll:true})
   if($('#sources').open)updateInfo()
 }
 function schedule(){

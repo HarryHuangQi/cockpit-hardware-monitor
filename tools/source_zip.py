@@ -11,7 +11,7 @@ README.md INSTALL.md LICENSE package.json package-lock.json
 Build.cmd Deploy.cmd Preflight.cmd Preview.cmd Rollback.cmd Uninstall.cmd
 docs/dashboard.png docs/mobile.png docs/tablet-dark.png examples/config.example.json
 docs/dashboard-en.png docs/mobile-en.png docs/tablet-dark-en.png
-src/app.js src/collector.py src/icons.js src/index.html src/journal.py
+src/app.js src/appearance.js src/collector.py src/icons.js src/index.html src/journal.py
 src/manifest.json src/i18n.js src/po.zh.js src/po.manifest.zh.js src/model.js src/styles.css
 tools/admin.py tools/admin_setup.py tools/bridge.py tools/demo.py tools/manage.py
 tools/preview.js tools/preview.py tools/release.py tools/source_zip.py

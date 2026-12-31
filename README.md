@@ -29,6 +29,12 @@ cp dist/hardware-monitor/* "$HOME/.local/share/cockpit/hardware-monitor/"
 
 面板默认跟随 Cockpit 的语言。中文环境显示简体中文，其他语言环境显示英文。用顶栏的语言菜单随时切换，选择「跟随 Cockpit」可恢复自动模式。浏览器会记住手动选择，侧栏语言仍由 Cockpit 控制。
 
+### 自定义外观
+
+点顶栏「外观」，可以换头像、设置背景图和主题色。选择预设颜色，或直接输入 `#RRGGBB`。背景图可以放在顶栏、页面或两处同时显示。拖动滑块调整图片强度和垂直位置，点击「保存外观」生效。选择「恢复默认」后再保存即可清除自定义外观。
+
+支持 PNG、JPEG、WebP，单张最大 10 MB、4000 万像素。图片在浏览器端缩放并重新编码。外观保存在当前浏览器的站点存储中，不会上传到服务器或写入日志。共用浏览器配置文件的其他人也可能看到这些图片。
+
 ### 能看到什么
 
 | 页面 | 主要读数 |
@@ -68,6 +74,12 @@ The host needs Linux, Cockpit 360 or later, Python 3.10 or later and `lsblk`.
 For upgrades over SSH, set `MONITOR_SSH` to a non-root OpenSSH host alias. From the extracted installer directory, run `python -B tools/release.py preflight`, then `python -B tools/release.py install`. Check the target before confirming. Use `rollback` to restore the latest backup or `uninstall` to remove the user package. [Detailed instructions in Chinese](INSTALL.md) cover optional permissions and logging.
 
 The panel follows Cockpit by default. Chinese locales use Simplified Chinese. Other locales use English. Pick **English** or **中文** in the toolbar to override the language in this browser. Select **Follow Cockpit** to clear the override. The sidebar always uses Cockpit’s language.
+
+### Customize the panel
+
+Open **Appearance** to change the avatar, background and accent color. Pick a swatch or enter a `#RRGGBB` value. Place the background in the header, on the page or both. Adjust its intensity and vertical position, then click **Save appearance**. To clear your changes, choose **Reset to defaults** and save.
+
+PNG, JPEG and WebP files up to 10 MB and 40 megapixels are supported. The browser resizes and re-encodes each image, then stores it with your preferences in local site storage. Images stay out of uploads and monitoring logs. Anyone sharing this browser profile may see them.
 
 ### What the panel shows
 

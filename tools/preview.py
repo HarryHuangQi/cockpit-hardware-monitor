@@ -115,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
         kind = 'application/json'
         if name == 'favicon.ico':
             return self.send_error(204)
-        if name in ('app.js', 'i18n.js', 'model.js', 'styles.css', 'index.html', 'icons.js'):
+        if name in ('app.js', 'appearance.js', 'i18n.js', 'model.js', 'styles.css', 'index.html', 'icons.js'):
             content = (SRC/name).read_bytes()
             if name == 'index.html':
                 content = content.replace(b'../base1/cockpit.js', b'preview.js')
@@ -140,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type', kind+'; charset=utf-8')
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
         self.send_header('Content-Length', str(len(content)))
         self.end_headers()
         self.wfile.write(content)

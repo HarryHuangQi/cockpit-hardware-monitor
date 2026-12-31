@@ -11,7 +11,8 @@ import time
 
 NAME = 'hardware-monitor'
 LEGACY = {'app.js','model.js','icons.js','index.html','manifest.json','styles.css','collector.py','journal.py','LICENSE'}
-FILES = LEGACY | {'i18n.js','po.zh.js','po.manifest.zh.js'}
+BILINGUAL = LEGACY | {'i18n.js','po.zh.js','po.manifest.zh.js'}
+FILES = BILINGUAL | {'appearance.js'}
 SUMS = 'SHA256SUMS'
 
 
@@ -34,7 +35,9 @@ def verify(path, expected=None):
     names = {p.name for p in items}
     # Only accept exact pre-localization file sets during upgrade or rollback.
     files = FILES
-    if not expected and 'i18n.js' not in names:
+    if not expected and 'appearance.js' not in names:
+        files = BILINGUAL
+    if not expected and 'i18n.js' not in names and 'appearance.js' not in names:
         files = LEGACY if 'LICENSE' in names else LEGACY - {'LICENSE'}
     require(names == files | {SUMS},'Unknown or missing files, refusing to replace')
     require(all(not p.is_symlink() and p.is_file() and p.stat().st_nlink==1 for p in items),'Unsafe entry')
@@ -42,7 +45,7 @@ def verify(path, expected=None):
     if expected:
         require(digest(path/SUMS)==expected,'Unexpected release')
     data = json.loads((path/'manifest.json').read_bytes())
-    label = 'Hardware Monitor' if files == FILES else '硬件监控'
+    label = 'Hardware Monitor' if files in (FILES,BILINGUAL) else '硬件监控'
     require(data['menu']['index']['label']==label,'Unknown package')
     compile((path/'collector.py').read_bytes(),'collector.py','exec')
     compile((path/'journal.py').read_bytes(),'journal.py','exec')

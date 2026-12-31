@@ -55,7 +55,7 @@ async function run(){
    if(path==='/base1/cockpit.js')return route.fulfill({contentType:'text/javascript',body:api})
    const name=path.split('/').at(-1)
    if(path.endsWith('/po.js'))return route.fulfill({contentType:'text/javascript',body:chinese?read('dist/hardware-monitor/po.zh.js'):''})
-   if(!['i18n.js','index.html','styles.css','app.js','icons.js','model.js'].includes(name))return route.abort()
+   if(!['appearance.js','i18n.js','index.html','styles.css','app.js','icons.js','model.js'].includes(name))return route.abort()
    return route.fulfill({body:read('dist/hardware-monitor/'+name),contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html'})
   })
   await page.goto('http://localhost/hardware-monitor/index.html')
